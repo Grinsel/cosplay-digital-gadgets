@@ -33,6 +33,17 @@ Weitere Dokumente: `HANDOVER.md` (Verlauf und Hosting-Details aus dem Februar 20
 Rain Charge hat als einzige App noch kein Video. Ihr Quelltext liegt in
 `C:\Users\marcj\git10\rain_charge` (eigene `README.md`).
 
+## Sektion „Tinnitus & Hearing Aid“ (seit 01.12.2026)
+
+Dritte Karte auf der Startseite, Seite `src/app/hearing/page.tsx` (deutsch, für Probanden).
+Darin bisher nur der **Klangtest** für das iPhone: eine einzelne Datei ohne Abhängigkeiten,
+`public/hearing/klangtest.html`, erreichbar unter der kurzen Adresse
+`https://www.grinsel.online/klangtest` (Umleitung in `next.config.js`). Er prüft, ob ein leises
+Rauschen im Browser abgespielt wird, ob es bei ausgeschaltetem Bildschirm weiterläuft (auf zwei
+Arten erzeugt) und ob das Telefon sich etwas merkt. Er sendet nichts; der Proband verschickt
+das Ergebnis selbst. Die Seite ist von Suchmaschinen ausgenommen (`noindex`). Die zugehörige
+Android-App liegt in `C:\Users\marcj\git10\tinnitus_noiser`.
+
 ## Lokal starten und bauen
 
 ```

@@ -70,6 +70,28 @@ export default function Home() {
                 Open TableCast →
               </span>
             </a>
+
+            {/* Tinnitus & Hearing Aid */}
+            <Link
+              href="/hearing/"
+              className="bg-cyber-darker border border-cyber-purple/30 rounded-lg p-8 card-hover block"
+            >
+              <div className="text-4xl mb-4" role="img" aria-label="Ear Icon">👂</div>
+              <h3 className="text-2xl font-bold text-white mb-2">
+                Tinnitus &amp; Hearing Aid
+              </h3>
+              <p className="text-gray-400 mb-4">
+                Apps and tests around tinnitus and hearing. Work in progress, not a medical device.
+              </p>
+              <div className="flex flex-wrap gap-2 mb-4">
+                <span className="px-2 py-1 bg-cyber-purple/20 text-cyber-purple text-xs rounded">Hearing</span>
+                <span className="px-2 py-1 bg-cyber-purple/20 text-cyber-purple text-xs rounded">iPhone</span>
+                <span className="px-2 py-1 bg-cyber-purple/20 text-cyber-purple text-xs rounded">Test</span>
+              </div>
+              <span className="text-cyber-purple font-semibold">
+                Open →
+              </span>
+            </Link>
           </section>
         </div>
       </main>

@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Klangtest</title>
+<style>
+  :root { --bg: #f7f8f8; --fg: #191c1d; --dim: #5a6264; --line: #c3c9cb; --main: #146c64; --on: #fff; --card: #ebeeee; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121416; --fg: #e3e5e7; --dim: #a9b0b3; --line: #3a4043; --main: #7fd1c7; --on: #00201d; --card: #1e2123; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 19px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main {
+    min-height: 100%; max-width: 520px; margin: 0 auto; display: flex; flex-direction: column;
+    padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  }
+  .step { color: var(--dim); font-size: 15px; margin: 0 0 6px; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 14px; }
+  p { margin: 0 0 14px; }
+  .grow { flex: 1; }
+  button {
+    display: block; width: 100%; min-height: 56px; margin: 10px 0 0; padding: 10px 16px;
+    font: inherit; font-weight: 600; border-radius: 28px; border: 2px solid var(--main);
+    background: transparent; color: var(--main); -webkit-tap-highlight-color: transparent;
+  }
+  button.main { background: var(--main); color: var(--on); }
+  .box { background: var(--card); border-radius: 12px; padding: 14px; margin: 0 0 14px; font-size: 16px; word-break: break-word; }
+  .small { font-size: 15px; color: var(--dim); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="page"></main>
+
+<script>
+(function () {
+  'use strict';
+  var KEY = 'klangtest.v1';
+  var LEVEL = 0.05;          // of full scale, as in the Android app
+  var CENTRE = 2000;         // Hz
+  var page = document.getElementById('page');
+  var ctx = null, liveGain = null, player = null, wavUrl = null;
+  var result = { heardA: null, lockA: null, autoA: null, heardB: null, lockB: null, autoB: null };
+  var watch = null;
+
+  function load() { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } }
+  function save(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  var before = load();
+
+  function el(tag, text, cls) {
+    var e = document.createElement(tag);
+    if (text != null) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  }
+  function show(step, title, texts, buttons) {
+    page.innerHTML = '';
+    if (step) page.appendChild(el('p', step, 'step'));
+    page.appendChild(el('h1', title));
+    texts.forEach(function (t) { page.appendChild(typeof t === 'string' ? el('p', t) : t); });
+    page.appendChild(el('div', null, 'grow'));
+    buttons.forEach(function (b) {
+      var btn = el('button', b[0], b[2] ? 'main' : '');
+      btn.onclick = b[1];
+      page.appendChild(btn);
+    });
+    window.scrollTo(0, 0);
+  }
+
+  // ---- sound A: made live by the browser
+  function noiseBuffer(c, seconds) {
+    var n = Math.floor(c.sampleRate * seconds), buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+  function band(c, src) {
+    var f1 = c.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = CENTRE; f1.Q.value = 4;
+    var f2 = c.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = CENTRE; f2.Q.value = 4;
+    src.connect(f1); f1.connect(f2);
+    return f2;
+  }
+  function startA() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try {
+      ctx = new AC();
+      var src = ctx.createBufferSource();
+      src.buffer = noiseBuffer(ctx, 3); src.loop = true;
+      liveGain = ctx.createGain(); liveGain.gain.value = 0;
+      band(ctx, src).connect(liveGain); liveGain.connect(ctx.destination);
+      src.start(0);
+      if (ctx.resume) ctx.resume();
+      liveGain.gain.linearRampToValueAtTime(LEVEL * 6, ctx.currentTime + 0.4);
+      return true;
+    } catch (e) { return false; }
+  }
+  function stopA() {
+    try { if (ctx) ctx.close(); } catch (e) {}
+    ctx = null;
+  }
+
+  // ---- sound B: the same noise as a small sound file, played by the phone's own player
+  function makeWav() {
+    var rate = 44100, seconds = 4, fade = Math.floor(rate * 0.4), n = rate * seconds + fade;
+    var d = new Float32Array(n), i;
+    // two band-pass stages, done by hand so that it works without an offline context
+    var w = 2 * Math.PI * CENTRE / rate, alpha = Math.sin(w) / (2 * 4), a0 = 1 + alpha;
+    var b0 = alpha / a0, b2 = -alpha / a0, a1 = -2 * Math.cos(w) / a0, a2 = (1 - alpha) / a0;
+    for (i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    for (var pass = 0; pass < 2; pass++) {
+      var x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (i = 0; i < n; i++) {
+        var x = d[i], y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = x; y2 = y1; y1 = y; d[i] = y;
+      }
+    }
+    // the end is blended into the start, so the loop has no click
+    var len = n - fade, out = new Float32Array(len), peak = 0;
+    for (i = 0; i < len; i++) {
+      out[i] = i < fade ? d[i] * (i / fade) + d[len + i] * (1 - i / fade) : d[i];
+      if (Math.abs(out[i]) > peak) peak = Math.abs(out[i]);
+    }
+    var scale = peak > 0 ? (LEVEL * 3) / peak : 0;
+    var bytes = new DataView(new ArrayBuffer(44 + len * 2));
+    function str(o, s) { for (var k = 0; k < s.length; k++) bytes.setUint8(o + k, s.charCodeAt(k)); }
+    str(0, 'RIFF'); bytes.setUint32(4, 36 + len * 2, true); str(8, 'WAVEfmt ');
+    bytes.setUint32(16, 16, true); bytes.setUint16(20, 1, true); bytes.setUint16(22, 1, true);
+    bytes.setUint32(24, rate, true); bytes.setUint32(28, rate * 2, true); bytes.setUint16(32, 2, true); bytes.setUint16(34, 16, true);
+    str(36, 'data'); bytes.setUint32(40, len * 2, true);
+    for (i = 0; i < len; i++) bytes.setInt16(44 + i * 2, Math.round(out[i] * scale * 32767), true);
+    return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+  }
+  function startB() {
+    try {
+      if (!wavUrl) wavUrl = makeWav();
+      player = new Audio(wavUrl);
+      player.loop = true;
+      var p = player.play();
+      if (p && p.catch) p.catch(function () {});
+      return true;
+    } catch (e) { return false; }
+  }
+  function stopB() {
+    try { if (player) player.pause(); } catch (e) {}
+    player = null;
+  }
+
+  // ---- measuring by itself whether the sound went on while the screen was off
+  function watchLock(which) {
+    watch = { which: which, hiddenAt: 0, mark: 0, best: null };
+    document.addEventListener('visibilitychange', onVisibility);
+  }
+  function unwatch() {
+    document.removeEventListener('visibilitychange', onVisibility);
+    var best = watch ? watch.best : null;
+    watch = null;
+    return best;
+  }
+  function position() {
+    if (watch.which === 'A') return ctx ? ctx.currentTime : 0;
+    return player ? player.currentTime : 0;
+  }
+  var loops = 0, lastPos = 0, loopTimer = null;
+  function onVisibility() {
+    if (!watch) return;
+    if (document.hidden) {
+      watch.hiddenAt = Date.now();
+      loops = 0; lastPos = position(); watch.mark = lastPos;
+    } else if (watch.hiddenAt) {
+      var away = (Date.now() - watch.hiddenAt) / 1000;
+      if (away < 4) return;
+      var ran;
+      if (watch.which === 'A') ran = position() - watch.mark;
+      else ran = player && !player.paused ? away : 0;       // a looping player has no running total
+      var share = Math.max(0, Math.min(1, ran / away));
+      watch.best = Math.round(share * 100) + '% von ' + Math.round(away) + ' s';
+      if (watch.which === 'A' && ctx && ctx.state) watch.best += ', ' + ctx.state;
+    }
+  }
+
+  // ---- the pages
+  function welcome() {
+    var texts = [
+      'Dieser kurze Test zeigt, ob ein Klang auf Ihrem Telefon richtig abgespielt wird. Er dauert etwa zwei Minuten.',
+      'Bitte stellen Sie die Lautstärke Ihres Telefons zuerst leise. Sie hören gleich ein leises Rauschen.',
+    ];
+    if (before && before.savedAt) {
+      texts.unshift(box('Sie haben den Test schon einmal gemacht, am ' + new Date(before.savedAt).toLocaleDateString('de-DE') + '. Das hat sich Ihr Telefon gemerkt. Sie können ihn gern noch einmal machen.'));
+    }
+    show(null, 'Klangtest', texts, [['Test starten', one, true]]);
+  }
+  function box(text) { return el('div', text, 'box'); }
+
+  function one() {
+    var ok = startA();
+    show('Schritt 1 von 3', 'Hören Sie ein leises Rauschen?', [
+      ok ? 'Das Rauschen läuft jetzt. Wenn Sie nichts hören, stellen Sie die Lautstärke etwas höher.' : 'Der Klang konnte nicht gestartet werden.',
+      el('p', 'Hören Sie weiterhin nichts: Prüfen Sie den kleinen Schalter an der linken Seite des Telefons. Zeigt er Orange, ist das Telefon auf „Lautlos“.', 'small'),
+    ], [
+      ['Ja, ich höre es', function () { result.heardA = 'ja'; two(); }, true],
+      ['Nein, ich höre nichts', function () { result.heardA = 'nein'; stopA(); three(); }],
+    ]);
+  }
+
+  function two() {
+    watchLock('A');
+    show('Schritt 2 von 3', 'Bildschirm ausschalten', [
+      'Schalten Sie jetzt den Bildschirm aus (Taste an der rechten Seite). Zählen Sie langsam bis zehn. Schalten Sie ihn dann wieder ein.',
+      'Lief das Rauschen weiter, während der Bildschirm aus war?',
+    ], [
+      ['Ja, es lief weiter', function () { result.lockA = 'ja'; result.autoA = unwatch(); stopA(); three(); }, true],
+      ['Nein, es wurde still', function () { result.lockA = 'nein'; result.autoA = unwatch(); stopA(); three(); }],
+    ]);
+  }
+
+  function three() {
+    show('Schritt 3 von 3', 'Zweiter Klang', [
+      'Jetzt kommt dasselbe Rauschen noch einmal, auf eine andere Art abgespielt.',
+    ], [['Zweiten Klang starten', threeB, true]]);
+  }
+  function threeB() {
+    startB();
+    watchLock('B');
+    show('Schritt 3 von 3', 'Noch einmal: Bildschirm ausschalten', [
+      'Das Rauschen läuft wieder. Schalten Sie den Bildschirm aus, zählen Sie bis zehn, schalten Sie ihn wieder ein.',
+      'Lief das Rauschen dieses Mal weiter?',
+    ], [
+      ['Ja, es lief weiter', function () { finish('ja', 'ja'); }, true],
+      ['Nein, es wurde still', function () { finish('ja', 'nein'); }],
+      ['Ich habe gar nichts gehört', function () { finish('nein', null); }],
+    ]);
+  }
+
+  function finish(heard, lock) {
+    result.heardB = heard; result.lockB = lock; result.autoB = unwatch();
+    stopB();
+    var stored = save({ savedAt: Date.now(), result: result });
+    var again = before && before.savedAt ? 'ja, vom ' + new Date(before.savedAt).toLocaleDateString('de-DE') : 'erster Test';
+    var lines = [
+      'Klangtest grinsel.online',
+      'Klang 1 gehört: ' + (result.heardA || '-'),
+      'Klang 1 bei Bildschirm aus: ' + (result.lockA || '-') + (result.autoA ? ' (gemessen ' + result.autoA + ')' : ''),
+      'Klang 2 gehört: ' + (result.heardB || '-'),
+      'Klang 2 bei Bildschirm aus: ' + (result.lockB || '-') + (result.autoB ? ' (gemessen ' + result.autoB + ')' : ''),
+      'Speichern: ' + (stored ? 'geht' : 'geht nicht') + '; früherer Test gefunden: ' + again,
+      'Als App geöffnet: ' + (window.navigator.standalone ? 'ja' : 'nein'),
+      'Gerät: ' + navigator.userAgent,
+    ];
+    var text = lines.join('\n');
+    var pre = el('div', text, 'box'); pre.style.whiteSpace = 'pre-wrap';
+    var note = el('p', '', 'small');
+    var buttons = [];
+    if (navigator.share) {
+      buttons.push(['Ergebnis senden', function () {
+        navigator.share({ text: text }).catch(function () {});
+      }, true]);
+    }
+    buttons.push(['Ergebnis kopieren', function () {
+      var done = function () { note.textContent = 'Kopiert. Sie können es jetzt in eine Nachricht einfügen.'; };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { note.textContent = 'Kopieren ging nicht. Bitte machen Sie ein Bildschirmfoto.'; });
+      else note.textContent = 'Bitte machen Sie ein Bildschirmfoto.';
+    }, !navigator.share]);
+    show(null, 'Fertig, vielen Dank!', [
+      'Bitte schicken Sie dieses Ergebnis an die Person, die Ihnen den Link gegeben hat. Ein Bildschirmfoto reicht auch.',
+      pre, note,
+      el('p', 'Diese Seite sendet von sich aus nichts. Das Ergebnis verlässt Ihr Telefon nur, wenn Sie es selbst verschicken.', 'small'),
+    ], buttons);
+  }
+
+  welcome();
+})();
+</script>
+</body>
+</html>
