@@ -31,6 +31,23 @@ export default function Hearing() {
 
           <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <a
+              href="/noiser/"
+              className="bg-cyber-darker border border-cyber-accent/30 rounded-lg p-8 card-hover block"
+            >
+              <div className="text-4xl mb-4" role="img" aria-label="Kopfhörer">🎧</div>
+              <h2 className="text-2xl font-bold text-white mb-2">Tinnitus Noiser</h2>
+              <p className="text-gray-400 mb-4">
+                Findet Schritt für Schritt einen Klang, der dem eigenen Ohrgeräusch ähnelt, und macht
+                daraus ein leises Rauschen zum Abspielen und Sichern. Läuft im Browser, auch auf dem iPhone.
+              </p>
+              <div className="flex flex-wrap gap-2 mb-4">
+                <span className="px-2 py-1 bg-cyber-accent/20 text-cyber-accent text-xs rounded">iPhone</span>
+                <span className="px-2 py-1 bg-cyber-accent/20 text-cyber-accent text-xs rounded">Im Browser</span>
+                <span className="px-2 py-1 bg-cyber-accent/20 text-cyber-accent text-xs rounded">Testphase</span>
+              </div>
+              <span className="text-cyber-accent font-semibold">Noiser öffnen →</span>
+            </a>
+            <a
               href="/klangtest/"
               className="bg-cyber-darker border border-cyber-purple/30 rounded-lg p-8 card-hover block"
             >

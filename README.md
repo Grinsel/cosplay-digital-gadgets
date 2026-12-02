@@ -44,6 +44,14 @@ Arten erzeugt) und ob das Telefon sich etwas merkt. Er sendet nichts; der Proban
 das Ergebnis selbst. Die Seite ist von Suchmaschinen ausgenommen (`noindex`). Die zugehörige
 Android-App liegt in `C:\Users\marcj\git10\tinnitus_noiser`.
 
+Seit 02.12.2026 dazu der **Tinnitus Noiser als Web-Version** für iPhone-Probanden:
+`public/hearing/noiser.html`, kurze Adresse `https://www.grinsel.online/noiser`. Gleicher Ablauf
+wie die Android-App (Form, Raster, Regler, Gegenprobe). Die Suche erzeugt die Klänge live; der
+gespeicherte Klang wird als Klangdatei abgespielt, weil nur das auf dem iPhone bei
+ausgeschaltetem Bildschirm weiterläuft (Befund des Klangtests, iOS 18.7), und lässt sich als
+WAV-Datei sichern. Klänge liegen nur im Speicher des Browsers. Alle Pegel und Grenzen sind
+Platzhalter wie in der Android-App. Auch diese Seite ist `noindex`.
+
 ## Lokal starten und bauen
 
 ```

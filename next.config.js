@@ -1,9 +1,12 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   trailingSlash: true,
-  // short address for the sound test, easy to pass on: www.grinsel.online/klangtest
+  // short addresses, easy to pass on: www.grinsel.online/klangtest and /noiser
   async rewrites() {
-    return [{ source: '/klangtest/', destination: '/hearing/klangtest.html' }]
+    return [
+      { source: '/klangtest/', destination: '/hearing/klangtest.html' },
+      { source: '/noiser/', destination: '/hearing/noiser.html' },
+    ]
   },
   images: {
     remotePatterns: [

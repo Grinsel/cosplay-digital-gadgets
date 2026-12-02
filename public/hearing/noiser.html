@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Noiser">
+<title>Tinnitus Noiser</title>
+<style>
+  :root { --bg: #f7f8f8; --fg: #191c1d; --dim: #5a6264; --line: #c3c9cb; --main: #146c64; --on: #fff; --card: #ebeeee; --pick: #d3e8e4; --stop: #b3261e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121416; --fg: #e3e5e7; --dim: #a9b0b3; --line: #3a4043; --main: #7fd1c7; --on: #00201d; --card: #1e2123; --pick: #2b403d; --stop: #f2b8b5; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font: 18px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%; -webkit-user-select: none; user-select: none;
+  }
+  /* one page, never scrolling: the text takes the room that is left */
+  main {
+    height: 100%; height: 100dvh; max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px;
+    padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  }
+  .top { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+  .top h1 { flex: 1; font-size: 23px; line-height: 1.2; margin: 0; }
+  .round { width: 40px; height: 40px; flex: none; border-radius: 20px; border: 0; background: var(--card); color: var(--fg); font: inherit; font-weight: 600; padding: 0; }
+  .text { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+  .text p { margin: 0; white-space: pre-line; }
+  .mark { color: var(--main); font-size: 21px; font-weight: 600; min-height: 30px; }
+  .dim { color: var(--dim); font-size: 15px; }
+  button.b {
+    display: block; width: 100%; min-height: 48px; padding: 8px 14px; font: inherit; font-weight: 600;
+    border-radius: 24px; border: 1.5px solid var(--main); background: transparent; color: var(--main);
+    -webkit-tap-highlight-color: transparent;
+  }
+  button.b.main { background: var(--main); color: var(--on); }
+  button.b.stop { background: var(--stop); border-color: var(--stop); color: var(--bg); }
+  button.b:disabled { opacity: .4; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid button.b { min-height: 44px; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  .ends { display: flex; justify-content: space-between; font-size: 15px; color: var(--dim); }
+  input[type=range] { width: 100%; height: 44px; margin: 0; accent-color: var(--main); }
+  .chips { display: flex; gap: 8px; }
+  .chips button { flex: 1; min-height: 38px; border-radius: 10px; border: 1.5px solid var(--line); background: transparent; color: var(--fg); font: inherit; }
+  .chips button.on { background: var(--pick); border-color: var(--pick); font-weight: 600; }
+  .list { display: flex; flex-direction: column; gap: 6px; }
+  .item { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px; border-radius: 10px; background: var(--card); border: 0; color: var(--fg); font: inherit; text-align: left; width: 100%; }
+  .item.on { background: var(--pick); }
+  .item b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item span { font-size: 14px; color: var(--dim); white-space: nowrap; }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tabs button { flex: 1; min-height: 42px; border: 0; background: transparent; color: var(--dim); font: inherit; border-bottom: 3px solid transparent; }
+  .tabs button.on { color: var(--main); border-bottom-color: var(--main); font-weight: 600; }
+  h2 { font-size: 24px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .label { font-size: 15px; font-weight: 600; }
+</style>
+</head>
+<body>
+<main id="page"></main>
+
+<script>
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------------ placeholders, to be set by the audiologist
+  var LEVEL = 0.05;            // level of every sound of the search, of full scale
+  var SAVED_LEVEL = 0.025;     // level of a saved everyday sound
+  var SAVED_WIDTH = 1 / 3;     // octaves; the everyday sound is a band this wide around the pitch found
+  var SOUND_MS = 900, GAP_MS = 350, REST_MS = 1700, TAP_MS = 1400;
+  var CENTRES = [125, 250, 500, 1000, 2000, 4000, 8000];
+  var LOWEST = 60, HIGHEST = 16000;
+  var FORM_HZ = [1000, 3000, 6000], FORM_NOISE = 1;
+  var MIN_WIDTH = 0.1, MAX_WIDTH = 2.5, START_WIDTH = 1;
+  var MINUTES = [15, 30, 60, 120];
+  var LOOP_SECONDS = 8, FILE_SECONDS = 60;
+  var KEY = 'noiser.v1';
+
+  var page = document.getElementById('page');
+
+  // ------------------------------------------------------------------ what the phone remembers
+  var store = { sounds: [], selected: null, minutes: 30 };
+  try { var raw = JSON.parse(localStorage.getItem(KEY) || 'null'); if (raw && raw.sounds) store = raw; } catch (e) {}
+  function keep() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+
+  /** A name not in use: "Mein Klang", "Mein Klang 2", ... */
+  function uniqueName(wanted) {
+    var taken = store.sounds.map(function (s) { return s.name; });
+    if (taken.indexOf(wanted) < 0) return wanted;
+    var base = wanted.replace(/\s+\d+$/, '') || wanted, n = 2;
+    while (taken.indexOf(base + ' ' + n) >= 0) n++;
+    return base + ' ' + n;
+  }
+  function figures(s) { return Math.round(s.hz) + ' Hz · Breite ' + s.width.toFixed(2).replace('.', ',') + ' Okt.'; }
+
+  // ------------------------------------------------------------------ live sound for the search (screen is on)
+  var ctx = null, env = null, gl = null, gr = null, noiseBuf = null, voice = null;
+  var where = 'both';
+
+  function ensureCtx() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try {
+      if (!ctx) {
+        ctx = new AC();
+        env = ctx.createGain(); env.gain.value = 0;
+        gl = ctx.createGain(); gr = ctx.createGain();
+        var merger = ctx.createChannelMerger(2);
+        env.connect(gl); env.connect(gr); gl.connect(merger, 0, 0); gr.connect(merger, 0, 1);
+        merger.connect(ctx.destination);
+        var n = ctx.sampleRate * 4; noiseBuf = ctx.createBuffer(1, n, ctx.sampleRate);
+        var d = noiseBuf.getChannelData(0);
+        for (var i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+      }
+      if (ctx.state !== 'running' && ctx.resume) ctx.resume();
+      // one-sided ear noise: the sounds go to the other ear, so they do not cover what they are compared with
+      gl.gain.value = where === 'left' ? 0 : 1;
+      gr.gain.value = where === 'right' ? 0 : 1;
+      return true;
+    } catch (e) { return false; }
+  }
+  function killVoice() {
+    if (!voice) return;
+    try { voice.src.stop(); voice.src.disconnect(); voice.out.disconnect(); } catch (e) {}
+    voice = null;
+  }
+  function setSound(s) {
+    if (!ctx) return;
+    var tone = s.width <= 0, now = ctx.currentTime;
+    if (!voice || voice.tone !== tone) {
+      killVoice();
+      var out = ctx.createGain(), src;
+      if (tone) {
+        src = ctx.createOscillator(); src.type = 'sine'; src.connect(out);
+        voice = { tone: true, src: src, out: out };
+      } else {
+        src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+        var f = [0, 1, 2, 3].map(function (i) { var b = ctx.createBiquadFilter(); b.type = i < 2 ? 'highpass' : 'lowpass'; b.Q.value = 0.707; return b; });
+        src.connect(f[0]); f[0].connect(f[1]); f[1].connect(f[2]); f[2].connect(f[3]); f[3].connect(out);
+        voice = { tone: false, src: src, out: out, f: f };
+      }
+      out.connect(env); src.start(0);
+    }
+    if (tone) {
+      voice.src.frequency.setValueAtTime(s.hz, now);
+      voice.out.gain.setValueAtTime(LEVEL, now);
+    } else {
+      var nyq = ctx.sampleRate / 2;
+      var lo = s.hz * Math.pow(2, -s.width / 2), hi = Math.min(s.hz * Math.pow(2, s.width / 2), nyq * 0.95);
+      voice.f[0].frequency.setValueAtTime(lo, now); voice.f[1].frequency.setValueAtTime(lo, now);
+      voice.f[2].frequency.setValueAtTime(hi, now); voice.f[3].frequency.setValueAtTime(hi, now);
+      // a narrow band carries less of the noise; it is made up so tone and noise are about equally strong
+      var g = LEVEL * 0.707 / (0.577 * Math.sqrt(Math.max(1, hi - lo) / nyq));
+      voice.out.gain.setValueAtTime(Math.min(8, g), now);
+    }
+  }
+  function envTo(v) { if (ctx) { env.gain.cancelScheduledValues(ctx.currentTime); env.gain.setTargetAtTime(v, ctx.currentTime, 0.012); } }
+
+  // what plays when: every new run takes over, an old one ends by itself
+  var run = 0, markEl = null, markTexts = [' ', 'Erster Klang', 'Zweiter Klang'];
+  function mark(n) { if (markEl && markEl.dataset.auto) markEl.textContent = markTexts[n]; }
+  function silence() { run++; envTo(0); mark(0); }
+  function later(me, ms, f) { setTimeout(function () { if (me === run) f(); }, ms); }
+  function playPair(a, b) {
+    var me = ++run;
+    (function again() {
+      setSound(a); envTo(1); mark(1);
+      later(me, SOUND_MS, function () {
+        envTo(0); mark(0);
+        later(me, GAP_MS, function () {
+          setSound(b); envTo(1); mark(2);
+          later(me, SOUND_MS, function () { envTo(0); mark(0); later(me, REST_MS, again); });
+        });
+      });
+    })();
+  }
+  function playPulses(get) {
+    var me = ++run;
+    (function again() {
+      setSound(get()); envTo(1);
+      later(me, SOUND_MS, function () { envTo(0); later(me, GAP_MS, again); });
+    })();
+  }
+  function playOnce(s) {
+    var me = ++run;
+    setSound(s); envTo(1);
+    later(me, TAP_MS, function () { envTo(0); });
+  }
+
+  // ------------------------------------------------------------------ a sound as a file: this keeps playing with the screen off
+  function renderWav(hz, width, seconds, level) {
+    var rate = 44100, i, out;
+    if (width <= 0) {
+      var cycles = Math.max(1, Math.round(seconds * hz)), len0 = Math.round(cycles * rate / hz);
+      out = new Float32Array(len0);
+      for (i = 0; i < len0; i++) out[i] = Math.sin(2 * Math.PI * cycles * i / len0) * level;
+    } else {
+      var fade = Math.floor(rate * 0.5), len = Math.floor(rate * seconds), n = len + fade, d = new Float32Array(n);
+      for (i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+      var q = Math.sqrt(Math.pow(2, width)) / (Math.pow(2, width) - 1);
+      var w = 2 * Math.PI * Math.min(hz, rate * 0.45) / rate, alpha = Math.sin(w) / (2 * q), a0 = 1 + alpha;
+      var b0 = alpha / a0, a1 = -2 * Math.cos(w) / a0, a2 = (1 - alpha) / a0;
+      for (var pass = 0; pass < 2; pass++) {
+        var x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (i = 0; i < n; i++) {
+          var x = d[i], y = b0 * x - b0 * x2 - a1 * y1 - a2 * y2;
+          x2 = x1; x1 = x; y2 = y1; y1 = y; d[i] = y;
+        }
+      }
+      // the end is blended into the start, so the loop has no click
+      out = new Float32Array(len);
+      var sum = 0;
+      for (i = 0; i < len; i++) {
+        var t = i / fade;
+        out[i] = i < fade ? d[i] * Math.sqrt(t) + d[len + i] * Math.sqrt(1 - t) : d[i];
+        sum += out[i] * out[i];
+      }
+      // as strong as a tone of that level, and never beyond full scale
+      var rms = Math.sqrt(sum / len), scale = rms > 0 ? level * 0.707 / rms : 0, peak = 0;
+      for (i = 0; i < len; i++) { out[i] *= scale; if (Math.abs(out[i]) > peak) peak = Math.abs(out[i]); }
+      if (peak > 0.9) for (i = 0; i < len; i++) out[i] *= 0.9 / peak;
+    }
+    var size = out.length, v = new DataView(new ArrayBuffer(44 + size * 2));
+    function str(o, s) { for (var k = 0; k < s.length; k++) v.setUint8(o + k, s.charCodeAt(k)); }
+    str(0, 'RIFF'); v.setUint32(4, 36 + size * 2, true); str(8, 'WAVEfmt ');
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, 'data'); v.setUint32(40, size * 2, true);
+    for (i = 0; i < size; i++) v.setInt16(44 + i * 2, Math.round(out[i] * 32767), true);
+    return new Blob([v], { type: 'audio/wav' });
+  }
+
+  var player = null, playerUrl = null, endsAt = 0, endTimer = null, playingId = null;
+  function stopPlayer() {
+    if (player) { try { player.pause(); } catch (e) {} }
+    if (playerUrl) { try { URL.revokeObjectURL(playerUrl); } catch (e) {} }
+    if (endTimer) clearInterval(endTimer);
+    player = null; playerUrl = null; endTimer = null; playingId = null;
+  }
+  function startPlayer(s, minutes, onEnd) {
+    stopPlayer();
+    playerUrl = URL.createObjectURL(renderWav(s.hz, s.width, LOOP_SECONDS, SAVED_LEVEL));
+    player = new Audio(playerUrl); player.loop = true;
+    endsAt = Date.now() + minutes * 60000; playingId = s.id;
+    var check = function () { if (player && Date.now() >= endsAt) { stopPlayer(); onEnd(); } };
+    player.addEventListener('timeupdate', check);
+    player.addEventListener('pause', function () { if (playingId === s.id && player && player.paused) { stopPlayer(); onEnd(); } });
+    endTimer = setInterval(check, 5000);
+    try {
+      if (navigator.mediaSession && window.MediaMetadata) {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: s.name, artist: 'Tinnitus Noiser' });
+      }
+    } catch (e) {}
+    var p = player.play();
+    if (p && p.catch) p.catch(function () { stopPlayer(); onEnd(); });
+  }
+  // coming back to the page after the time is up
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && player && Date.now() >= endsAt) { stopPlayer(); home(); }
+    if (document.hidden) { silence(); return; }
+    if (resumeFn) paused(resumeFn);
+  });
+
+  function saveFile(s, note) {
+    var name = s.name.replace(/[^\wäöüÄÖÜß -]/g, '').replace(/\s+/g, '-') + '-' + Math.round(s.hz) + 'Hz.wav';
+    var blob = renderWav(s.hz, s.width, FILE_SECONDS, SAVED_LEVEL);
+    try {
+      var file = new File([blob], name, { type: 'audio/wav' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file] }).catch(function () {});
+        return;
+      }
+    } catch (e) {}
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    note.textContent = 'Die Datei „' + name + '“ wird gesichert.';
+  }
+
+  // ------------------------------------------------------------------ building a page
+  function el(tag, text, cls) {
+    var e = document.createElement(tag);
+    if (text != null) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  }
+  function btn(label, onClick, cls) {
+    var b = el('button', label, 'b' + (cls ? ' ' + cls : ''));
+    b.onclick = onClick;
+    return b;
+  }
+  /** o: title, back, info, text[], marker (string or true = shows first/second), body[], buttons[] */
+  var resumeFn = null;
+  function show(o) {
+    resumeFn = o.sound ? o.again : null;
+    page.innerHTML = '';
+    var top = el('div', null, 'top');
+    if (o.back) { var bk = el('button', '‹', 'round'); bk.setAttribute('aria-label', 'Zurück'); bk.onclick = o.back; top.appendChild(bk); }
+    top.appendChild(el('h1', o.title));
+    if (o.info) {
+      var ib = el('button', 'i', 'round'); ib.setAttribute('aria-label', 'Erklärung');
+      ib.onclick = function () { silence(); show({ title: 'Was passiert hier?', text: [o.info], buttons: [btn('Verstanden', o.again, 'main')] }); };
+      top.appendChild(ib);
+    }
+    page.appendChild(top);
+    var text = el('div', null, 'text');
+    (o.text || []).forEach(function (t) { text.appendChild(typeof t === 'string' ? el('p', t) : t); });
+    markEl = null;
+    if (o.marker) {
+      markEl = el('p', o.marker === true ? ' ' : o.marker, 'mark');
+      if (o.marker === true) markEl.dataset.auto = '1';
+      text.appendChild(markEl);
+    }
+    page.appendChild(text);
+    (o.body || []).forEach(function (b) { page.appendChild(b); });
+    (o.buttons || []).forEach(function (b) { page.appendChild(b); });
+  }
+  function leave() { silence(); home(); }
+
+  // ------------------------------------------------------------------ the search
+  var S = null;
+  function fresh() { S = { formTrial: 0, toneVotes: 0, tone: true, lower: null, upper: null, pos: 0.5, width: START_WIDTH, found: 0, octave: 0, moved: false }; }
+  function rangeOf() {
+    var lo = S.lower == null ? -1 : S.lower, hi = S.upper == null ? CENTRES.length : S.upper;
+    if (lo > hi) { var t = lo; lo = hi; hi = t; }
+    if (lo === hi) { lo = Math.max(-1, lo - 1); hi = Math.min(CENTRES.length, hi + 1); }
+    return [lo < 0 ? LOWEST : CENTRES[lo], hi >= CENTRES.length ? HIGHEST : CENTRES[hi]];
+  }
+  function sliderHz() { var r = rangeOf(); return r[0] * Math.pow(r[1] / r[0], S.pos); }
+  function widthNow() { return S.tone ? 0 : S.width; }
+
+  function welcome() {
+    show({ title: 'Tinnitus Noiser', back: store.sounds.length ? home : null, again: welcome,
+      info: 'Die Seite führt Sie Schritt für Schritt. Am Ende steht ein leiser Klang, den Sie abspielen und als Datei sichern können. Nichts wird gesendet; alles bleibt auf Ihrem Telefon.',
+      text: ['Wir suchen gemeinsam einen Klang, der Ihrem Ohrgeräusch ähnelt.', 'Sie müssen nichts beschreiben und nichts wissen. Sie hören Klänge an, wählen aus und fahren mit einem Regler heran.'],
+      buttons: [btn('Jetzt beginnen', safety, 'main')] });
+  }
+  function safety() {
+    show({ title: 'Zuerst eine Frage', back: welcome, again: safety,
+      info: 'Manche Ohrgeräusche gehören zuerst in ärztliche Hände. Deshalb diese Frage vor dem ersten Klang.',
+      text: ['Trifft etwas davon zu?', '• Das Hören ist plötzlich schlechter geworden.\n• Das Ohrgeräusch ist neu und nur auf einer Seite.\n• Es pocht im Takt des Pulses.\n• Starker Schwindel, Lähmungen, Seh- oder Sprachstörungen.\n• Es geht Ihnen seelisch sehr schlecht.'],
+      buttons: [btn('Nein, nichts davon', headphones, 'main'), btn('Ja, etwas davon', medical)] });
+  }
+  function medical() {
+    show({ title: 'Bitte zuerst abklären',
+      text: ['Bitte lassen Sie das zuerst ärztlich abklären, bevor Sie Klänge ausprobieren: in Ihrer HNO-Praxis oder Hausarztpraxis.', 'Bei plötzlichem Hörverlust, Lähmungen, Seh- oder Sprachstörungen sofort den Notruf 112.', 'Wenn es Ihnen seelisch sehr schlecht geht: Telefonseelsorge, kostenlos, 0800 111 0 111.'],
+      buttons: [btn('Schließen', function () { store.sounds.length ? home() : welcome(); }, 'main')] });
+  }
+  function headphones() {
+    show({ title: 'Kopfhörer', back: safety, again: headphones,
+      info: 'Mit Kopfhörern hören Sie die Klänge genauer, und jede Seite für sich.',
+      text: ['Setzen Sie bitte Kopfhörer auf.', 'Rechts und links richtig herum.'],
+      buttons: [btn('Kopfhörer sitzen', quiet, 'main')] });
+  }
+  function quiet() {
+    show({ title: 'Ruhe', back: headphones, again: quiet,
+      info: 'In Ruhe hören Sie Ihr Ohrgeräusch am deutlichsten. Das macht das Vergleichen leichter.',
+      text: ['Suchen Sie sich einen ruhigen Platz. Fernseher und Radio aus.', 'Nehmen Sie sich einen Moment und hören Sie auf Ihr Ohrgeräusch.'],
+      buttons: [btn('Ich habe Ruhe', whereQ, 'main')] });
+  }
+  function whereQ() {
+    function pick(w) { return function () { where = w; fresh(); volume(); }; }
+    show({ title: 'Wo?', back: quiet, again: whereQ,
+      info: 'Hören Sie das Ohrgeräusch nur auf einer Seite, kommen die Klänge auf dem anderen Ohr. So überdecken sie es nicht.',
+      text: ['Wo hören Sie Ihr Ohrgeräusch?'],
+      buttons: [btn('Links', pick('left'), 'main'), btn('Rechts', pick('right'), 'main'), btn('Beide Seiten oder im Kopf', pick('both'), 'main')] });
+  }
+  function volume() {
+    silence();
+    var on = false;
+    function draw() {
+      show({ title: 'Lautstärke', sound: on, back: function () { silence(); whereQ(); }, again: draw,
+        info: 'Die Lautstärke stellen Sie mit den Tasten an der Seite des Telefons ein. Sie bleibt dann für alle Klänge gleich.',
+        text: ['Gleich hören Sie einen Klang, der sich wiederholt.', 'Stellen Sie ihn mit den Lautstärketasten an der Seite des Telefons ein: gut hörbar, aber nicht unangenehm.',
+          el('p', 'Hören Sie nichts: Zeigt der kleine Schalter an der linken Seite Orange, ist das Telefon auf „Lautlos“.', 'dim')],
+        buttons: on
+          ? [btn('Passt so', function () { silence(); form(); }, 'main'), btn('Pause', function () { silence(); on = false; draw(); })]
+          : [btn('Klang einschalten', function () {
+              if (!ensureCtx()) return;
+              on = true; draw();
+              playPulses(function () { return { hz: 2000, width: 0.5 }; });
+            }, 'main')] });
+    }
+    draw();
+  }
+
+  /** A page of the search that has gone silent (pause, or the page was left for a moment). */
+  function paused(resume) {
+    silence();
+    show({ title: 'Pause', text: ['Alles ist still.', 'Sie können weitermachen, wo Sie waren.'],
+      buttons: [btn('Weiter', function () { ensureCtx(); resume(); }, 'main'), btn('Von vorn', function () { fresh(); volume(); }), btn('Beenden', leave)] });
+  }
+
+  function form() {
+    if (S.formTrial >= FORM_HZ.length) { S.tone = S.toneVotes * 2 > FORM_HZ.length; lower(); return; }
+    var at = FORM_HZ[S.formTrial], toneFirst = S.formTrial % 2 === 0;
+    var t = { hz: at, width: 0 }, n = { hz: at, width: FORM_NOISE };
+    function answer(choseSecond) {
+      return function () { if (choseSecond !== toneFirst) S.toneVotes++; S.formTrial++; silence(); form(); };
+    }
+    show({ title: 'Welcher ist näher dran?', sound: true, again: form,
+      info: 'Zuerst klären wir die Art: eher ein Ton oder eher ein Rauschen? Dafür hören Sie dreimal zwei Klänge im Vergleich und wählen jeweils den ähnlicheren. Die Tonhöhe kommt danach.',
+      text: ['Sie hören zwei Klänge nacheinander.', 'Welcher ähnelt Ihrem Ohrgeräusch mehr?'], marker: true,
+      buttons: [btn('Der erste', answer(false), 'main'), btn('Der zweite', answer(true), 'main'), btn('Pause', function () { paused(form); })] });
+    if (toneFirst) playPair(t, n); else playPair(n, t);
+  }
+
+  function fork(low) {
+    silence();
+    var beyond = low ? -1 : CENTRES.length;
+    var take = btn('Diesen nehmen', function () { silence(); low ? upper() : slide(); }, 'main');
+    var grid = el('div', null, 'grid'), cells = [];
+    function paint() {
+      var picked = low ? S.lower : S.upper;
+      cells.forEach(function (c) { c.b.className = 'b' + (c.i === picked ? ' main' : ''); });
+      take.disabled = picked == null;
+    }
+    CENTRES.map(function (hz, i) { return i; }).concat([beyond]).forEach(function (i) {
+      var label = i === beyond ? (low ? 'Alle sind höher' : 'Alle sind tiefer') : CENTRES[i] + ' Hz';
+      var b = btn(label, function () {
+        if (low) S.lower = i; else S.upper = i;
+        paint();
+        if (i === beyond) silence(); else playOnce({ hz: CENTRES[i], width: widthNow() });
+      });
+      // what lies at or below the lower pick cannot be the upper end
+      if (!low && i !== beyond && i <= (S.lower == null ? -1 : S.lower)) b.disabled = true;
+      cells.push({ i: i, b: b }); grid.appendChild(b);
+    });
+    var again = function () { fork(low); };
+    show({ title: low ? 'Gerade noch darunter' : 'Gerade noch darüber', sound: true, back: low ? null : lower, again: again,
+      info: 'Die Art ist geklärt. Jetzt grenzen wir die Tonhöhe ein: ein Klang, der etwas tiefer ist als Ihr Ohrgeräusch, und einer, der etwas höher ist. Jeder Knopf spielt seinen Klang kurz an. Die Zahl ist die Tonhöhe in Hertz.',
+      text: [low ? 'Tippen Sie die Klänge an und hören Sie hinein. Welcher liegt gerade noch UNTER Ihrem Ohrgeräusch, ist also etwas tiefer?'
+                 : 'Und welcher liegt gerade noch ÜBER Ihrem Ohrgeräusch, ist also etwas höher?'],
+      body: [grid], buttons: [take, btn('Pause', function () { paused(again); })] });
+    paint();
+  }
+  function lower() { fork(true); }
+  function upper() { fork(false); }
+
+  function slider(value, min, max, onInput) {
+    var r = el('input'); r.type = 'range'; r.min = min; r.max = max; r.step = 'any'; r.value = value;
+    r.oninput = function () { onInput(parseFloat(r.value)); };
+    return r;
+  }
+  function ends(a, b) { var d = el('div', null, 'ends'); d.appendChild(el('span', a)); d.appendChild(el('span', b)); return d; }
+
+  function slide() {
+    silence();
+    var current = function () { return { hz: sliderHz(), width: widthNow() }; };
+    show({ title: 'Heranfahren', sound: true, back: upper, again: slide,
+      info: 'Zwischen Ihren beiden gewählten Klängen liegt Ihr Ohrgeräusch. Mit dem Regler fahren Sie genau dorthin. Der Klang wiederholt sich und folgt dem Regler sofort.',
+      text: ['Schieben Sie den Regler, bis der Klang Ihrem Ohrgeräusch so nah wie möglich kommt.'], marker: Math.round(sliderHz()) + ' Hz',
+      body: [ends('tiefer', 'höher'), slider(S.pos, 0, 1, function (v) {
+        S.pos = v; markEl.textContent = Math.round(sliderHz()) + ' Hz'; setSound(current());
+      })],
+      buttons: [btn('Passt so', function () { silence(); S.found = sliderHz(); S.octave = 0; S.moved = false; S.tone ? octave() : widthPage(); }, 'main'),
+        btn('Pause', function () { paused(slide); })] });
+    playPulses(current);
+  }
+
+  function widthPage() {
+    silence();
+    var current = function () { return { hz: S.found, width: S.width }; };
+    show({ title: 'Schmal oder breit?', sound: true, back: slide, again: widthPage,
+      info: 'Die Tonhöhe ist gefunden. Jetzt stellen Sie ein, wie schmal oder wie breit das Rauschen ist.',
+      text: ['Schieben Sie den Regler, bis das Rauschen so klingt wie Ihr Ohrgeräusch: eher schmal und scharf oder eher breit und weich.'],
+      body: [ends('schmal', 'breit'), slider(S.width, MIN_WIDTH, MAX_WIDTH, function (v) { S.width = v; setSound(current()); })],
+      buttons: [btn('Passt so', function () { silence(); octave(); }, 'main'), btn('Pause', function () { paused(widthPage); })] });
+    playPulses(current);
+  }
+
+  function octave() {
+    silence();
+    if (S.octave > 1) { result(); return; }
+    var other = S.octave === 0 ? S.found / 2 : S.found * 2;
+    // an octave that cannot be played is passed over without a question
+    if (other < LOWEST || other > HIGHEST) { S.octave++; octave(); return; }
+    show({ title: 'Welcher ist näher dran?', sound: true, again: octave,
+      info: 'Zur Sicherheit vergleichen wir Ihren Klang mit demselben Klang eine Stufe tiefer und eine Stufe höher. Die beiden werden leicht verwechselt.',
+      text: ['Sie hören zwei Klänge nacheinander.', 'Welcher ähnelt Ihrem Ohrgeräusch mehr?'], marker: true,
+      buttons: [btn('Der erste', function () { S.octave++; octave(); }, 'main'),
+        btn('Der zweite', function () { S.found = other; S.moved = true; silence(); result(); }, 'main'),
+        btn('Pause', function () { paused(octave); })] });
+    playPair({ hz: S.found, width: widthNow() }, { hz: other, width: widthNow() });
+  }
+
+  function result() {
+    silence(); killVoice();
+    var hz = S.found, w = widthNow();
+    var pitch = hz < 500 ? 'ein tiefes' : hz < 2000 ? 'ein mittleres' : hz < 6000 ? 'ein hohes' : 'ein sehr hohes';
+    var kind = w <= 0.15 ? 'Pfeifen (ein Ton)' : w <= 0.6 ? 'Zischen' : 'Rauschen';
+    show({ title: 'Gefunden', again: result,
+      info: 'Gespeichert wird ein leises, schmales Rauschen rund um die gefundene Tonhöhe. Sie können es danach abspielen und als Datei sichern.',
+      text: ['Ihr Ohrgeräusch ähnelt am ehesten: ' + pitch + ' ' + kind + '.', 'Daraus kann ein leiser Klang für den Alltag entstehen.'],
+      marker: Math.round(hz) + ' Hz · Breite ' + (w <= 0 ? '0' : w.toFixed(2).replace('.', ',')) + ' Okt.' + (S.moved ? ' · Oktave korrigiert' : ''),
+      buttons: [btn('Klang speichern', function () {
+          var s = { id: String(Date.now()) + Math.floor(Math.random() * 1000), name: uniqueName('Mein Klang'), hz: hz, width: SAVED_WIDTH, createdAt: Date.now() };
+          store.sounds.push(s); store.selected = s.id; keep(); tab = 'sound'; home();
+        }, 'main'),
+        btn('Von vorn', function () { fresh(); volume(); }), btn('Zur Startseite', leave)] });
+  }
+
+  // ------------------------------------------------------------------ start page: the chosen sound alone, all sounds, more
+  var tab = 'sound', confirmDelete = false, listPage = 0;
+  function selected() {
+    for (var i = 0; i < store.sounds.length; i++) if (store.sounds[i].id === store.selected) return store.sounds[i];
+    return store.sounds[0] || null;
+  }
+  function home() {
+    silence(); killVoice();
+    if (!store.sounds.length) { welcome(); return; }
+    var s = selected();
+    page.innerHTML = ''; markEl = null;
+    var top = el('div', null, 'top'); top.appendChild(el('h1', 'Tinnitus Noiser')); page.appendChild(top);
+    var tabs = el('div', null, 'tabs');
+    [['sound', 'Klang'], ['all', 'Alle Klänge'], ['more', 'Mehr']].forEach(function (t) {
+      var b = el('button', t[1], tab === t[0] ? 'on' : '');
+      b.onclick = function () { tab = t[0]; confirmDelete = false; home(); };
+      tabs.appendChild(b);
+    });
+    page.appendChild(tabs);
+    var fill = el('div', null, 'text'); fill.style.justifyContent = 'flex-start';
+
+    if (tab === 'sound') {
+      var head = el('div'); head.appendChild(el('h2', s.name)); head.appendChild(el('div', figures(s), 'dim'));
+      var note = el('p', '', 'dim');
+      var playing = player && playingId === s.id;
+      if (playing) note.textContent = 'Läuft bis ' + new Date(endsAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + '. Sie können den Bildschirm ausschalten. Lautstärke mit den Tasten an der Seite.';
+      var play = playing
+        ? btn('Stopp', function () { stopPlayer(); home(); }, 'stop')
+        : btn('Abspielen', function () { startPlayer(s, store.minutes, home); home(); }, 'main');
+      var chips = el('div', null, 'chips');
+      MINUTES.forEach(function (m) {
+        var c = el('button', String(m), store.minutes === m ? 'on' : '');
+        c.onclick = function () { store.minutes = m; keep(); if (player) endsAt = Date.now() + m * 60000; home(); };
+        chips.appendChild(c);
+      });
+      fill.appendChild(head); fill.appendChild(play);
+      fill.appendChild(el('div', 'Dauer in Minuten', 'label')); fill.appendChild(chips); fill.appendChild(note);
+      page.appendChild(fill);
+      page.appendChild(btn('Als Datei sichern', function () { saveFile(s, note); }));
+      var row = el('div', null, 'row');
+      row.appendChild(btn('Neue Anpassung', function () { stopPlayer(); welcome(); }));
+      row.appendChild(btn(confirmDelete ? 'Wirklich löschen' : 'Löschen', function () {
+        if (!confirmDelete) { confirmDelete = true; home(); return; }
+        stopPlayer(); confirmDelete = false;
+        store.sounds = store.sounds.filter(function (x) { return x.id !== s.id; });
+        store.selected = store.sounds.length ? store.sounds[0].id : null; keep(); home();
+      }));
+      page.appendChild(row);
+    } else if (tab === 'all') {
+      // as many lines as fit; more are leafed through
+      var per = Math.max(3, Math.floor((window.innerHeight - 230) / 54));
+      var pages = Math.ceil(store.sounds.length / per);
+      listPage = Math.max(0, Math.min(listPage, pages - 1));
+      var list = el('div', null, 'list');
+      store.sounds.slice(listPage * per, listPage * per + per).forEach(function (x) {
+        var it = el('button', null, 'item' + (x.id === s.id ? ' on' : ''));
+        it.appendChild(el('b', x.name)); it.appendChild(el('span', figures(x)));
+        it.onclick = function () { stopPlayer(); store.selected = x.id; keep(); tab = 'sound'; home(); };
+        list.appendChild(it);
+      });
+      fill.appendChild(list); page.appendChild(fill);
+      if (pages > 1) {
+        var pr = el('div', null, 'row');
+        var a = btn('Zurück', function () { listPage--; home(); }); a.disabled = listPage === 0;
+        var z = btn('Weiter', function () { listPage++; home(); }); z.disabled = listPage >= pages - 1;
+        pr.appendChild(a); pr.appendChild(z); page.appendChild(pr);
+      }
+    } else {
+      fill.appendChild(el('p', 'Ihre Klänge sind nur auf diesem Telefon gespeichert. Die Seite sendet nichts.'));
+      if (!window.navigator.standalone) {
+        fill.appendChild(el('p', 'Damit die Klänge dauerhaft bleiben: Tippen Sie unten in Safari auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Öffnen Sie den Noiser danach immer über dieses Symbol.', 'dim'));
+      }
+      fill.appendChild(el('p', 'Hell oder dunkel richtet sich nach der Einstellung Ihres Telefons.', 'dim'));
+      fill.appendChild(el('p', 'Entwicklungsstand. Kein Medizinprodukt, keine Diagnose und keine Behandlung.', 'dim'));
+      page.appendChild(fill);
+    }
+  }
+
+  fresh();
+  home();
+})();
+</script>
+</body>
+</html>
